@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/corazawaf/coraza/v3"
-	txhttp "github.com/corazawaf/coraza/v3/http"
+	"github.com/corazawaf/coraza/v3/http/controlpanel"
 	"github.com/corazawaf/coraza/v3/types"
 )
 
@@ -30,30 +30,62 @@ func exampleHandler(w http.ResponseWriter, req *http.Request) {
 }
 
 func main() {
-	waf := createWAF()
-
-	http.Handle("/", txhttp.WrapHandler(waf, http.HandlerFunc(exampleHandler)))
+	server, _ := setupServer()
 
 	fmt.Println("Server is running. Listening port: 8090")
+	fmt.Println("Control panel: http://localhost:8090/panel/")
 
-	log.Fatal(http.ListenAndServe(":8090", nil))
+	log.Fatal(http.ListenAndServe(":8090", server))
 }
 
-func createWAF() coraza.WAF {
+// setupServer builds the WAF, its control panel and the HTTP routes.
+// The control panel is mounted under /panel/, outside the WAF-protected
+// application routes, and manages the WAF used to protect them: it can
+// bypass it, hot-reload the directives file and expose live statistics.
+func setupServer() (http.Handler, *controlpanel.Panel) {
+	panel := controlpanel.New(panelOptions()...)
+	panel.SetReloader(func() (coraza.WAF, error) {
+		return createWAF(panel)
+	})
+
+	waf, err := createWAF(panel)
+	if err != nil {
+		log.Fatal(err)
+	}
+	panel.SetWAF(waf)
+
+	mux := http.NewServeMux()
+	mux.Handle("/panel/", http.StripPrefix("/panel", panel.Handler()))
+	mux.Handle("/", panel.WrapHandler(http.HandlerFunc(exampleHandler)))
+	return mux, panel
+}
+
+// panelOptions protects the control panel with HTTP basic authentication
+// when both CONTROL_PANEL_USER and CONTROL_PANEL_PASS are set. Without
+// them the panel is open, which is only acceptable for local testing.
+func panelOptions() []controlpanel.Option {
+	user := os.Getenv("CONTROL_PANEL_USER")
+	pass := os.Getenv("CONTROL_PANEL_PASS")
+	if user != "" && pass != "" {
+		return []controlpanel.Option{controlpanel.WithBasicAuth(user, pass)}
+	}
+	return nil
+}
+
+func createWAF(panel *controlpanel.Panel) (coraza.WAF, error) {
 	directivesFile := "./default.conf"
 	if s := os.Getenv("DIRECTIVES_FILE"); s != "" {
 		directivesFile = s
 	}
 
-	waf, err := coraza.NewWAF(
+	return coraza.NewWAF(
 		coraza.NewWAFConfig().
-			WithErrorCallback(logError).
+			WithErrorCallback(func(mr types.MatchedRule) {
+				logError(mr)
+				panel.RecordMatchedRule(mr)
+			}).
 			WithDirectivesFromFile(directivesFile),
 	)
-	if err != nil {
-		log.Fatal(err)
-	}
-	return waf
 }
 
 func logError(error types.MatchedRule) {

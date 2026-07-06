@@ -36,6 +36,33 @@ And then
 curl -i 'localhost:8090/hello'
 ```
 
+## Control panel
+
+The example mounts the [Coraza control panel](https://github.com/corazawaf/coraza/tree/main/http/controlpanel) at `http://localhost:8090/panel/`. It shows live traffic counters, the most frequently matched rules and the latest security events, and lets you bypass the WAF, hot-reload the directives file and reset the statistics at runtime.
+
+The same data and controls are available as a JSON API:
+
+```bash
+# Live counters and top matched rules
+curl -s 'localhost:8090/panel/api/stats'
+# Engine state, uptime and rules count
+curl -s 'localhost:8090/panel/api/status'
+# Latest events (matched rules)
+curl -s 'localhost:8090/panel/api/events?limit=10'
+# Hot-reload the directives file (picks up edits to default.conf)
+curl -s -X POST -H 'X-Coraza-Panel: true' 'localhost:8090/panel/api/reload'
+# Temporarily bypass the WAF
+curl -s -X POST -H 'X-Coraza-Panel: true' -d '{"enabled":true}' 'localhost:8090/panel/api/bypass'
+```
+
+State-changing requests require the `X-Coraza-Panel` header as a CSRF guard. To protect the panel with HTTP basic authentication, set credentials via environment variables:
+
+```bash
+CONTROL_PANEL_USER=admin CONTROL_PANEL_PASS=changeme go run .
+```
+
+Without credentials the panel is open to anyone who can reach the server, which is only acceptable for local testing.
+
 ## Customize WAF rules
 
 The configuration of the WAF relies on [default.conf](https://github.com/corazawaf/coraza/blob/main/examples/http-server/default.conf). Feel free to play with it.

@@ -1,0 +1,347 @@
+<!doctype html>
+<!--
+  Copyright 2026 Juan Pablo Tosso and the OWASP Coraza contributors
+  SPDX-License-Identifier: Apache-2.0
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>Coraza control panel</title>
+<style>
+  :root {
+    --page:           #f9f9f7;
+    --surface:        #fcfcfb;
+    --text-primary:   #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted:     #898781;
+    --hairline:       rgba(11, 11, 11, 0.10);
+    --gridline:       #e1e0d9;
+    --status-good:     #0ca30c;
+    --status-warning:  #fab219;
+    --status-critical: #d03b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page:           #0d0d0d;
+      --surface:        #1a1a19;
+      --text-primary:   #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted:     #898781;
+      --hairline:       rgba(255, 255, 255, 0.10);
+      --gridline:       #2c2c2a;
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--page);
+    color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: 20px;
+  }
+  main { max-width: 1080px; margin: 0 auto; display: grid; gap: 16px; }
+
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+  header h1 { font-size: 18px; font-weight: 600; margin-right: auto; }
+  .meta { color: var(--text-muted); font-size: 12px; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--hairline); border-radius: 999px;
+    padding: 3px 10px; font-size: 12px; color: var(--text-secondary);
+    background: var(--surface);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex: none; }
+  .dot.good     { background: var(--status-good); }
+  .dot.warning  { background: var(--status-warning); }
+  .dot.critical { background: var(--status-critical); }
+
+  #banner {
+    display: none; border: 1px solid var(--hairline); border-left: 3px solid var(--status-critical);
+    background: var(--surface); border-radius: 6px; padding: 8px 12px;
+    color: var(--text-secondary); font-size: 13px;
+  }
+  #banner.show { display: block; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    font: inherit; font-size: 13px; color: var(--text-primary);
+    background: var(--surface); border: 1px solid var(--hairline);
+    border-radius: 6px; padding: 6px 14px; cursor: pointer;
+  }
+  button:hover:enabled { border-color: var(--text-muted); }
+  button:disabled { color: var(--text-muted); cursor: not-allowed; }
+  button.danger { color: var(--status-critical); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .tile {
+    background: var(--surface); border: 1px solid var(--hairline);
+    border-radius: 8px; padding: 14px 16px;
+  }
+  .tile .label { color: var(--text-secondary); font-size: 12px; }
+  .tile .value { font-size: 30px; font-weight: 600; margin-top: 2px; }
+  .tile .sub { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
+
+  section.card {
+    background: var(--surface); border: 1px solid var(--hairline);
+    border-radius: 8px; padding: 14px 16px;
+  }
+  section.card h2 { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; }
+
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th {
+    text-align: left; color: var(--text-muted); font-weight: 500; font-size: 12px;
+    border-bottom: 1px solid var(--gridline); padding: 4px 12px 6px 0; white-space: nowrap;
+  }
+  td { border-bottom: 1px solid var(--gridline); padding: 6px 12px 6px 0; vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  td.num { font-variant-numeric: tabular-nums; }
+  td.time { font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+  td.trunc { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.msg { color: var(--text-secondary); }
+  .empty { color: var(--text-muted); font-size: 13px; padding: 6px 0; }
+
+  .sev { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Coraza control panel</h1>
+    <span class="pill" id="engine-pill"><span class="dot" id="engine-dot"></span><span id="engine-label">…</span></span>
+    <span class="meta" id="rules-meta"></span>
+    <span class="meta" id="uptime-meta"></span>
+    <span class="meta" id="updated-meta"></span>
+  </header>
+
+  <div id="banner" role="alert"></div>
+
+  <div class="controls">
+    <button id="bypass-btn" disabled>…</button>
+    <button id="reload-btn" disabled>Reload rules</button>
+    <button id="reset-btn">Reset stats</button>
+  </div>
+
+  <div class="tiles">
+    <div class="tile"><div class="label">Total requests</div><div class="value" id="t-total">–</div></div>
+    <div class="tile"><div class="label">Blocked requests</div><div class="value" id="t-blocked">–</div><div class="sub">interrupted before the app</div></div>
+    <div class="tile"><div class="label">Security events</div><div class="value" id="t-events">–</div><div class="sub">matched rules</div></div>
+    <div class="tile"><div class="label">Block rate</div><div class="value" id="t-rate">–</div><div class="sub" id="t-since"></div></div>
+  </div>
+
+  <section class="card">
+    <h2>Top matched rules</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Rule</th><th>Severity</th><th>Hits</th><th>Message</th></tr></thead>
+        <tbody id="rules-body"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="rules-empty">No rule matches recorded yet.</div>
+  </section>
+
+  <section class="card">
+    <h2>Recent events</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Time</th><th>Rule</th><th>Severity</th><th>Action</th><th>Client</th><th>URI</th><th>Message</th></tr></thead>
+        <tbody id="events-body"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="events-empty">No events recorded yet.</div>
+  </section>
+</main>
+
+<script>
+"use strict";
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const REFRESH_MS = 2000;
+  let status = null;
+
+  // Severity buckets: color is paired with the severity word itself, so
+  // state is never conveyed by color alone.
+  function severityClass(severity) {
+    switch ((severity || "").toLowerCase()) {
+      case "emergency": case "alert": case "critical": case "error":
+        return "critical";
+      case "warning":
+        return "warning";
+      default:
+        return "";
+    }
+  }
+
+  function sevBadge(severity) {
+    const wrap = document.createElement("span");
+    wrap.className = "sev";
+    const dot = document.createElement("span");
+    dot.className = "dot " + severityClass(severity);
+    wrap.appendChild(dot);
+    wrap.appendChild(document.createTextNode(severity || "unknown"));
+    return wrap;
+  }
+
+  const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+  function fmtNum(n) {
+    return n < 10000 ? n.toLocaleString() : compact.format(n);
+  }
+
+  function fmtUptime(seconds) {
+    if (seconds < 3600) return Math.floor(seconds / 60) + "m";
+    if (seconds < 86400) return (seconds / 3600).toFixed(1) + "h";
+    return (seconds / 86400).toFixed(1) + "d";
+  }
+
+  function cell(row, text, className) {
+    const td = document.createElement("td");
+    if (className) td.className = className;
+    td.textContent = text;
+    row.appendChild(td);
+    return td;
+  }
+
+  async function getJSON(path) {
+    const res = await fetch(path, { cache: "no-store" });
+    if (!res.ok) throw new Error(path + ": HTTP " + res.status);
+    return res.json();
+  }
+
+  async function post(path, body) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "X-Coraza-Panel": "true", "Content-Type": "application/json" },
+      body: body === undefined ? null : JSON.stringify(body),
+    });
+    if (!res.ok) {
+      let message = "HTTP " + res.status;
+      try { message = (await res.json()).error || message; } catch (e) { /* keep status */ }
+      throw new Error(message);
+    }
+    return res.json();
+  }
+
+  function showError(message) {
+    $("banner").textContent = message;
+    $("banner").classList.add("show");
+  }
+
+  function clearError() {
+    $("banner").classList.remove("show");
+  }
+
+  function renderStatus(s) {
+    status = s;
+    const dot = $("engine-dot");
+    const label = $("engine-label");
+    if (s.engine === "active") {
+      dot.className = "dot good";
+      label.textContent = "Active";
+    } else if (s.engine === "bypass") {
+      dot.className = "dot critical";
+      label.textContent = "Bypassed — traffic is not inspected";
+    } else {
+      dot.className = "dot warning";
+      label.textContent = "No WAF configured";
+    }
+    $("rules-meta").textContent = fmtNum(s.rulesCount) + " rules loaded";
+    $("uptime-meta").textContent = "up " + fmtUptime(s.uptimeSeconds);
+
+    const bypassBtn = $("bypass-btn");
+    bypassBtn.disabled = s.engine === "unconfigured";
+    bypassBtn.textContent = s.engine === "bypass" ? "Re-enable WAF" : "Bypass WAF";
+    bypassBtn.className = s.engine === "bypass" ? "" : "danger";
+    $("reload-btn").disabled = !s.reloadSupported;
+    $("reload-btn").title = s.reloadSupported ? "" : "No reloader configured on this panel";
+  }
+
+  function renderStats(s) {
+    $("t-total").textContent = fmtNum(s.totalRequests);
+    $("t-blocked").textContent = fmtNum(s.blockedRequests);
+    $("t-events").textContent = fmtNum(s.matchedEvents);
+    $("t-rate").textContent = s.totalRequests > 0
+      ? (100 * s.blockedRequests / s.totalRequests).toFixed(1) + "%"
+      : "0%";
+    $("t-since").textContent = "since " + new Date(s.since).toLocaleString();
+
+    const body = $("rules-body");
+    body.replaceChildren();
+    const rules = s.topRules || [];
+    $("rules-empty").style.display = rules.length ? "none" : "";
+    for (const rule of rules) {
+      const tr = document.createElement("tr");
+      cell(tr, String(rule.ruleId), "num");
+      tr.appendChild(document.createElement("td")).appendChild(sevBadge(rule.severity));
+      cell(tr, fmtNum(rule.count), "num");
+      cell(tr, rule.message, "msg trunc").title = rule.message;
+      body.appendChild(tr);
+    }
+  }
+
+  function renderEvents(events) {
+    const body = $("events-body");
+    body.replaceChildren();
+    $("events-empty").style.display = events.length ? "none" : "";
+    for (const ev of events) {
+      const tr = document.createElement("tr");
+      cell(tr, new Date(ev.timestamp).toLocaleTimeString(), "time");
+      cell(tr, String(ev.ruleId), "num");
+      tr.appendChild(document.createElement("td")).appendChild(sevBadge(ev.severity));
+      cell(tr, ev.disruptive ? "disruptive" : "logged", "msg");
+      cell(tr, ev.clientIp, "num");
+      cell(tr, ev.uri, "trunc").title = ev.uri;
+      const msg = ev.data ? ev.message + " — " + ev.data : ev.message;
+      cell(tr, msg, "msg trunc").title = msg;
+      body.appendChild(tr);
+    }
+  }
+
+  async function refresh() {
+    try {
+      const [s, stats, events] = await Promise.all([
+        getJSON("api/status"),
+        getJSON("api/stats"),
+        getJSON("api/events?limit=50"),
+      ]);
+      renderStatus(s);
+      renderStats(stats);
+      renderEvents(events.events || []);
+      $("updated-meta").textContent = "updated " + new Date().toLocaleTimeString();
+      clearError();
+    } catch (err) {
+      showError("Refresh failed: " + err.message + " — retrying…");
+    }
+  }
+
+  async function action(fn) {
+    try {
+      await fn();
+      clearError();
+    } catch (err) {
+      showError("Action failed: " + err.message);
+    }
+    refresh();
+  }
+
+  $("bypass-btn").addEventListener("click", () => {
+    const enable = !(status && status.engine === "bypass");
+    if (enable && !confirm("Bypass the WAF? Traffic will not be inspected until it is re-enabled.")) return;
+    action(() => post("api/bypass", { enabled: enable }));
+  });
+  $("reload-btn").addEventListener("click", () => action(() => post("api/reload")));
+  $("reset-btn").addEventListener("click", () => {
+    if (!confirm("Reset all counters and clear recorded events?")) return;
+    action(() => post("api/stats/reset"));
+  });
+
+  refresh();
+  setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+})();
+</script>
+</body>
+</html>

@@ -91,6 +91,27 @@ func main() {
 
 [Examples/http-server](./examples/http-server/) provides an example to practice with Coraza.
 
+### Control Panel
+
+Coraza ships with an embeddable web control panel for `net/http` deployments in [`http/controlpanel`](./http/controlpanel). It serves a self-contained dashboard and a JSON API to watch live traffic statistics, inspect the most recently matched rules, bypass/re-enable the engine, hot-reload rules and reset counters at runtime:
+
+```go
+panel := controlpanel.New() // see controlpanel.WithBasicAuth to protect it
+waf, err := coraza.NewWAF(coraza.NewWAFConfig().
+	WithErrorCallback(panel.RecordMatchedRule).
+	WithDirectivesFromFile("coraza.conf"))
+if err != nil {
+	// handle error
+}
+panel.SetWAF(waf)
+
+mux := http.NewServeMux()
+mux.Handle("/panel/", http.StripPrefix("/panel", panel.Handler()))
+mux.Handle("/", panel.WrapHandler(app))
+```
+
+`panel.WrapHandler` protects the application exactly like `http.WrapHandler` while keeping the panel counters up to date. The panel exposes operational controls, so never expose it to untrusted networks: mount it on an internal listener or protect it with `controlpanel.WithBasicAuth` (or both). [Examples/http-server](./examples/http-server/) mounts it at `http://localhost:8090/panel/`.
+
 ### Build tags
 
 Go build tags can tweak certain functionality at compile-time. These are for advanced use cases only and do not

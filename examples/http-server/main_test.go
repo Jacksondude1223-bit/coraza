@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -9,11 +10,15 @@ import (
 	"testing"
 
 	txhttp "github.com/corazawaf/coraza/v3/http"
+	"github.com/corazawaf/coraza/v3/http/controlpanel"
 )
 
 func setupTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	waf := createWAF()
+	waf, err := createWAF(controlpanel.New())
+	if err != nil {
+		t.Fatalf("unexpected error creating WAF: %v", err)
+	}
 	return httptest.NewServer(txhttp.WrapHandler(waf, http.HandlerFunc(exampleHandler)))
 }
 
@@ -111,6 +116,68 @@ func TestHttpServer(t *testing.T) {
 				t.Errorf("Unexpected status code, want: %d, have: %d", want, have)
 			}
 		})
+	}
+}
+
+// TestControlPanel exercises the control panel as mounted by setupServer:
+// the dashboard and API are reachable under /panel/, attacks blocked on the
+// protected routes show up in the panel statistics, and the runtime
+// controls (bypass, reload) operate on the WAF protecting the routes.
+func TestControlPanel(t *testing.T) {
+	handler, panel := setupServer()
+	testServer := httptest.NewServer(handler)
+	defer testServer.Close()
+
+	// The dashboard is served under /panel/
+	if want, have := 200, doGetRequest(t, testServer.URL+"/panel/"); want != have {
+		t.Fatalf("unexpected dashboard status code, want: %d, have: %d", want, have)
+	}
+
+	// A blocked attack is reflected in the panel statistics
+	if want, have := 403, doGetRequest(t, testServer.URL+"/?id=0"); want != have {
+		t.Fatalf("unexpected status code, want: %d, have: %d", want, have)
+	}
+	res, err := http.Get(testServer.URL + "/panel/api/stats")
+	if err != nil {
+		log.Fatalln(err)
+	}
+	var stats struct {
+		TotalRequests   uint64 `json:"totalRequests"`
+		BlockedRequests uint64 `json:"blockedRequests"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&stats); err != nil {
+		t.Fatalf("unexpected error decoding stats: %v", err)
+	}
+	res.Body.Close()
+	if want, have := uint64(1), stats.BlockedRequests; want != have {
+		t.Errorf("unexpected blocked requests, want: %d, have: %d", want, have)
+	}
+
+	// Bypassing the WAF lets the attack through
+	panel.SetBypass(true)
+	if want, have := 200, doGetRequest(t, testServer.URL+"/?id=0"); want != have {
+		t.Errorf("unexpected status code while bypassed, want: %d, have: %d", want, have)
+	}
+	panel.SetBypass(false)
+
+	// The reloader wired in setupServer rebuilds the WAF via the API
+	req, err := http.NewRequest(http.MethodPost, testServer.URL+"/panel/api/reload", nil)
+	if err != nil {
+		log.Fatalln(err)
+	}
+	req.Header.Set("X-Coraza-Panel", "true")
+	reloadRes, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Fatalln(err)
+	}
+	reloadRes.Body.Close()
+	if want, have := 200, reloadRes.StatusCode; want != have {
+		t.Errorf("unexpected reload status code, want: %d, have: %d", want, have)
+	}
+
+	// The reloaded WAF keeps protecting the routes
+	if want, have := 403, doGetRequest(t, testServer.URL+"/?id=0"); want != have {
+		t.Errorf("unexpected status code after reload, want: %d, have: %d", want, have)
 	}
 }
 
